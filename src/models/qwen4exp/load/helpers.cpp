@@ -95,8 +95,8 @@ double pcie_frac_for_gbps(double gbps, double base) {
 // stay a small part of what the link moves in a window: `base` from 50 GB/s up, below that in proportion to the
 // bandwidth, at least `floor`.
 int adapt_swaps_for_gbps(double gbps, int base, int floor) {
-    if (gbps <= 0.0 || gbps >= 50.0) return base;
-    return std::max(floor, (int) std::lround((double) base * gbps / 50.0));
+    if (gbps <= 0.0 || gbps >= 10.0) return std::max(base, 128);
+    return std::max(floor, (int) std::lround((double) std::max(base, 128) * gbps / 10.0));
 }
 
 // The chunk size from which one card streams every expert, for a link measured at `gbps`.  Streaming them all costs
