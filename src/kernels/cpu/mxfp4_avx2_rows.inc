@@ -39,7 +39,7 @@ constexpr int kMaxFused2RowT = BASALT_MXFP4_VNNI ? 3 : 2;
 
 // The pool streams the rows from DRAM, so each row asks for its bytes this far ahead of the decode (in bytes).
 constexpr int kPrefetchAhead = 2048;
-inline void row_ahead(const block_mxfp4* p) { _mm_prefetch((const char*) p + kPrefetchAhead, _MM_HINT_T0); }
+inline void row_ahead(const block_mxfp4* p) { _mm_prefetch((const char*) p + kPrefetchAhead, _MM_HINT_NTA); }
 
 // Pre-unpacked Q8_0 block (32 values) per token: quantized bytes and -12 * four-wise byte sums.
 struct alignas(32) TokBlk {

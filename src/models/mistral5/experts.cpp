@@ -198,7 +198,7 @@ struct TierExperts::Impl {
             finish_visit(layer, f, nj, missed, nm, reading);
         } else if (nj > 0) {
             // Heavy multi-row jobs first so worker straggler tails stay bounded on mixed-nt visits.
-            if (rows > 1 && rows <= kRows && ps.empty() && nj > 1) {
+            if (rows > 1 && rows <= kRows && nj > 1) {
                 for (int i = 1; i < nj; ++i) {
                     if (jobs[(size_t) i - 1].nt >= jobs[(size_t) i].nt) continue;
                     const cpu::ExpertJobMulti job = jobs[(size_t) i];

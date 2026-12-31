@@ -2164,6 +2164,11 @@ static inline __m128 mxfp8_load_dy4(const float * const * pt, int base, size_t o
     return _mm_setr_ps(pt[base + 0][off], pt[base + 1][off], pt[base + 2][off], pt[base + 3][off]);
 }
 
+static inline void mxfp8_prefetch_block(const block_mxfp8 * x) {
+    _mm_prefetch((const char *) x + 1024, _MM_HINT_NTA);
+    _mm_prefetch((const char *) x + 1088, _MM_HINT_NTA);
+}
+
 // 2-3 tokens: interleave both half-blocks (pr = 0, 1) across tokens so 4 or 6 independent FMA chains hide FMA latency.
 #define DEFINE_MXFP8_ROW_DUAL(NT) \
 static void mxfp8_row_mt_##NT(const block_mxfp8 * xr, int nb, const float * const * p, float * out_sum) { \
@@ -2172,7 +2177,7 @@ static void mxfp8_row_mt_##NT(const block_mxfp8 * xr, int nb, const float * cons
     __m128 sum = _mm_setzero_ps(); \
     for (int ib = 0; ib < nb; ++ib) { \
         const block_mxfp8 * x = xr + ib; \
-        _mm_prefetch((const char *) x + 512, _MM_HINT_T0); \
+        mxfp8_prefetch_block(x); \
         const size_t qoff = (size_t) ib * MXFP8_PREP_BLOCK; \
         const __m256i wa0 = mxfp8_clear_nan(_mm256_loadu_si256((const __m256i *) (x->qs + 0))); \
         const __m256i wb0 = mxfp8_clear_nan(_mm256_loadu_si256((const __m256i *) (x->qs + 32))); \
@@ -2216,7 +2221,7 @@ static void mxfp8_row_mt_4(const block_mxfp8 * xr, int nb, const float * const *
     __m128 sum = _mm_setzero_ps();
     for (int ib = 0; ib < nb; ++ib) {
         const block_mxfp8 * x = xr + ib;
-        _mm_prefetch((const char *) x + 512, _MM_HINT_T0);
+        mxfp8_prefetch_block(x);
         const size_t qoff = (size_t) ib * MXFP8_PREP_BLOCK;
         const __m256i wa0 = mxfp8_clear_nan(_mm256_loadu_si256((const __m256i *) (x->qs + 0)));
         const __m256i wb0 = mxfp8_clear_nan(_mm256_loadu_si256((const __m256i *) (x->qs + 32)));
@@ -2260,7 +2265,7 @@ static void mxfp8_row_mt_##NT(const block_mxfp8 * xr, int nb, const float * cons
     __m128 sum0 = _mm_setzero_ps(), sum1 = _mm_setzero_ps(); \
     for (int ib = 0; ib < nb; ++ib) { \
         const block_mxfp8 * x = xr + ib; \
-        _mm_prefetch((const char *) x + 512, _MM_HINT_T0); \
+        mxfp8_prefetch_block(x); \
         const size_t qoff = (size_t) ib * MXFP8_PREP_BLOCK; \
         for (int pr = 0; pr < 2; ++pr) { \
             const __m256i wa = mxfp8_clear_nan(_mm256_loadu_si256((const __m256i *) (x->qs + 64 * pr))); \
@@ -2313,7 +2318,7 @@ static void mxfp8_blocks_one_##NR(const block_mxfp8 * const * xr, int nb, const 
     const float s1 = (NR) > 1 ? sumf[(NR) > 1 ? 1 : 0] : 0.0f; \
     __m128 sum = _mm_setr_ps(sumf[0], s1, 0.0f, 0.0f); \
     for (int ib = 0; ib < nb; ++ib) { \
-        for (int r = 0; r < (NR); ++r) _mm_prefetch((const char *) (x[r] + ib) + 512, _MM_HINT_T0); \
+        for (int r = 0; r < (NR); ++r) mxfp8_prefetch_block(x[r] + ib); \
         const float * q = p + (size_t) ib * MXFP8_PREP_BLOCK; \
         __m256i wl[2 * (NR)], wh[2 * (NR)]; \
         __m256 acc[2 * (NR)]; \

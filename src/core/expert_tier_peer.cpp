@@ -224,10 +224,10 @@ bool ExpertTier::move_to_peer(int layer, int e, const uint8_t* src) {
     const uint64_t need = blob_bytes_at(layer, e);
     if (tiered_ram(layer) ? max_home_place_cap(layer) == 0 : free_place(layer, need) < 0)
         return false;
-    // On exact-size compact peer tiers, cap concurrent peer home swaps so a slower peer PCIe link stays hidden
-    // behind the decode window, using a round-robin layer gate when the cap is hit so later layers are never starved.
-    constexpr size_t kMaxPeerMoves = 6;
-    if (exact_peer && !peer_gate_.allow(layer, n_layers_, peer_moves_.size(), kMaxPeerMoves, peer_layer_busy(layer)))
+    // Cap concurrent peer home swaps so a slower peer PCIe link stays hidden behind the decode window,
+    // using a round-robin layer gate when the cap is hit so later layers are never starved.
+    constexpr size_t kMaxPeerMoves = 2;
+    if (!peer_gate_.allow(layer, n_layers_, peer_moves_.size(), kMaxPeerMoves, peer_layer_busy(layer)))
         return false;
     uint64_t oldest = ~0ull;
     uint16_t best_looks = 0;
@@ -283,6 +283,8 @@ bool ExpertTier::move_to_peer(int layer, int e, const uint8_t* src) {
 void ExpertTier::rebalance_peer(int layer, const int32_t* ids, int k) {
     if (s_.diag_tier_frozen || peers_.empty() || homes_.peer == 0 || homes_.main != 0 || homes_.file != 0) return;
     if (lead_on_ || has_per_expert(layer) || !cuda_pinned(layer) || free_places_[(size_t) layer].empty()) return;
+    constexpr size_t kMaxPeerMoves = 2;
+    if (peer_layer_busy(layer) || peer_moves_.size() >= kMaxPeerMoves) return;
     const uint32_t obs = ema_obs_[(size_t) layer];
     if (obs < 8u || (obs & 3u) != 0u) return;
     double main_gbps = 0.0, peer_gbps = 0.0;
