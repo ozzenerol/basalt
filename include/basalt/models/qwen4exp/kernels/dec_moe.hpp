@@ -38,8 +38,13 @@ struct DmPlan {
     int32_t start[kDmCap + 1];
     int32_t dst[kDmCap];
     int32_t tok[kDmCap];
-    int32_t kind[kDmCap];            ///< 0 CUDA0's VRAM tier, 2 + the peers, -1 the CPU pool
+    int32_t kind[kDmCap];            ///< 0 CUDA0's VRAM tier, 1 CUDA0's PCIe share, 2 + the peers, -1 the CPU pool
     unsigned long long ptr[kDmCap];
+    int32_t pcie_counts[2];          ///< [0] PCIe groups, [1] PCIe entries
+    int32_t pcie_start[kDmCap + 1];
+    int32_t pcie_dst[kDmCap];
+    int32_t pcie_tok[kDmCap];
+    unsigned long long pcie_ptr[kDmCap];
 };
 
 struct DmRouteArgs {
@@ -88,6 +93,13 @@ struct DmRouteArgs {
     /// for the layer's next window
     unsigned int* pub_ctr = nullptr;
     unsigned int pub_target = 0;
+    /// Optional PCIe miss streaming on CUDA0: device table of this layer's [n_expert] mapped pinned host blob
+    /// addresses (0 if unpinned/not in RAM). When non-null and pcie_num > 0, up to pcie_cap distinct missed experts
+    /// (prioritizing highest token multiplicity) are marked kind = 1 and planned into plan->pcie_*.
+    const unsigned long long* htab = nullptr;
+    int pcie_num = 0;
+    int pcie_cap = 0;
+    int pcie_min_misses = 3;
 };
 /// Blocks dec_moe_route launches for `n_tok` rows (the arrival counter advances by this much).
 int dec_moe_route_blocks(int n_tok, int n_embd);

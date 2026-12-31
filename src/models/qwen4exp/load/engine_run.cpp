@@ -579,12 +579,15 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
             basalt::log::warn("basalt generate", "PCIe probe failed -> pcie_frac default %.2f", base);
         }
     }
-    // a server on one card: the adaptive round's swaps follow the probed link (their copies share it with the windows)
-    if (o.serve && !o.adapt_swaps_given && !(o.peer_device >= 1 || split_mode || tensor_mode) && main_link_gbps > 0.0) {
+    // a server on one card (or primary + peer): the primary's adaptive swaps follow the probed link;
+    // keep peer_adapt_swaps bounded when unset so a slower peer link does not contend with decode
+    if (o.serve && !o.adapt_swaps_given && !(split_mode || tensor_mode) && main_link_gbps > 0.0) {
         const int swaps = adapt_swaps_for_gbps(main_link_gbps, o.adapt_swaps, 8);
         if (swaps != o.adapt_swaps)
             basalt::log::info("basalt generate", "adaptive tier: at most %d swaps a round (%.1f GB/s link)", swaps, main_link_gbps);
         o.adapt_swaps = swaps;
+        if (o.peer_device >= 1 && o.peer_adapt_swaps < 0)
+            o.peer_adapt_swaps = std::min(swaps, 32);
     }
     // one card: the chunk size from which every expert streams follows the probed link (a second card keeps its own)
     if (!(o.peer_device >= 1 || split_mode || tensor_mode) && main_link_gbps > 0.0) {

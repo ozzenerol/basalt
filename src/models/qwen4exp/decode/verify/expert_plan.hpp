@@ -25,6 +25,9 @@ struct DecMoe {
     void* xq_pub = nullptr;   // the side stream's q8_1 rows for the ring
     unsigned long long* wstat = nullptr;   // the per-layer wait counters (device), with --wait-stats
     unsigned long long* ptab0 = nullptr;   // [n_layers * n_expert] CUDA0 blob address or 0
+    unsigned long long* htab = nullptr;    // [n_layers * n_expert] mapped pinned host RAM blob address or 0 (PCIe miss share)
+    std::vector<unsigned long long> shadow_htab;
+    int pcie_num = 0, pcie_cap = 0;        // share of distinct misses (out of 256) and max blobs/layer for CUDA0 PCIe streaming
     unsigned int* pub = nullptr;           // [rings][4] the FFN read's counts for the ring's block (HcFusedArgs::pub_ctr)
     unsigned int* cseen = nullptr;         // the combine's last ring whose CPU word it saw (dec_moe_combine's cpu_seen)
     unsigned long long* route_counts = nullptr;   // [8] what the opt-in routing changes did (route_report); null: none on

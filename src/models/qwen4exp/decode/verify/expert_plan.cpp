@@ -184,6 +184,31 @@ bool Verifier::dm_sync(std::string& err) {
             return false;
         }
     }
+    if (d->htab != nullptr && warm_src_ != nullptr) {
+        const bool first_sync = !d->shadow_htab.empty() && d->shadow_htab[0] == ~0ull;
+        if (first_sync || moved0 || !ch.empty()) {
+            const int64_t ne = g_->n_expert;
+            size_t ha = LE, hb = 0;
+            std::vector<unsigned long long> cur(LE, 0ull);
+            for (size_t i = 0; i < LE; ++i) {
+                const int64_t l = (int64_t) i / ne, e = (int64_t) i % ne;
+                const uint8_t* p = warm_src_->device_alias(l, e);
+                cur[i] = p != nullptr ? (unsigned long long) p : 0ull;
+                if (cur[i] != d->shadow_htab[i]) {
+                    if (ha == LE) ha = i;
+                    hb = i + 1;
+                }
+            }
+            if (ha < hb) {
+                const OnDevice on(device_);
+                if (copy_small(d->htab + ha, cur.data() + ha, (hb - ha) * 8, cs_) != cudaSuccess) {
+                    err = "verify: device-planned MoE PCIe alias table upload";
+                    return false;
+                }
+                std::memcpy(d->shadow_htab.data() + ha, cur.data() + ha, (hb - ha) * 8);
+            }
+        }
+    }
     return true;
 }
 

@@ -167,6 +167,124 @@ __device__ __forceinline__ int dm_tier_rows(const DmRouteArgs& a, const int32_t*
 }
 __device__ __forceinline__ int dm_tier(const DmRouteArgs& a, int32_t e) { return dm_tier_rows(a, a.res0, a.res1, e); }
 
+// Promotes a share of distinct CPU misses (kind == -1, htab[e] != 0) to kind == 1 (CUDA0 PCIe stream), prioritizing
+// experts hit by the most tokens in the window. Uses <800 bytes of shared memory plus caller's scratch `s_tmp[kDmCap]`.
+// When `write_plan` is true, also writes `a.plan->pcie_*` for fetch_blobs + grouped/tile execution.
+__device__ void dm_plan_pcie(const DmRouteArgs& a, const int32_t* ids, int32_t* kind, int n, int tid,
+                             int32_t* s_tmp, bool write_plan) {
+    if (a.htab == nullptr || a.pcie_num <= 0 || a.pcie_cap <= 0) {
+        if (write_plan && a.plan != nullptr && tid == 0) {
+            a.plan->pcie_counts[0] = 0;
+            a.plan->pcie_counts[1] = 0;
+            a.plan->pcie_start[0] = 0;
+        }
+        return;
+    }
+    __shared__ uint8_t s_mfirst[kDmCap], s_mcnt[kDmCap], s_pick[kDmCap];
+    __shared__ int32_t s_b[3];   // [0] B to pick, [1] ng, [2] ne
+    int first = tid, rank = 0, cnt = 0;
+    const bool miss = tid < n && kind[tid] < 0 && ids[tid] >= 0 && ids[tid] < a.n_expert;
+    if (miss) {
+        const int32_t e = ids[tid];
+        for (int j = 0; j < n; ++j) {
+            if (kind[j] < 0 && ids[j] == e) {
+                if (j < first) first = j;
+                if (j < tid) ++rank;
+                ++cnt;
+            }
+        }
+    }
+    if (tid < kDmCap) {
+        const bool is_first = miss && first == tid;
+        s_mfirst[tid] = is_first ? 1u : 0u;
+        // On shared-DRAM hosts, 1-token misses are faster on the CPU pool; only offload multi-token misses
+        // (cnt >= 2) where one PCIe blob copy amortizes across multiple tokens on GPU0 (unless pcie_num == 256).
+        const bool multi_ok = a.pcie_num >= 256 || cnt >= 2;
+        s_mcnt[tid] = (is_first && multi_ok && a.htab[ids[tid]] != 0ull) ? (uint8_t) (cnt > 255 ? 255 : cnt) : 0u;
+        s_pick[tid] = 0u;
+    }
+    __syncthreads();
+    if (tid == 0) {
+        int M = 0, E = 0;
+        for (int j = 0; j < n; ++j) {
+            M += (int) s_mfirst[j];
+            E += (s_mcnt[j] > 0u) ? 1 : 0;
+        }
+        int B = 0;
+        if (E > 0 && a.pcie_num >= 256) {
+            B = E < a.pcie_cap ? E : a.pcie_cap;
+        } else if (E > 0 && M >= a.pcie_min_misses) {
+            const int eff_num = (a.pcie_num * 3) / 4;
+            B = ((M - 1) * eff_num) / 256;
+            if (B < 1 && M >= 4) B = 1;
+            if (B > a.pcie_cap) B = a.pcie_cap;
+            if (B > E) B = E;
+            if (B >= M) B = M - 1;
+        }
+        s_b[0] = B;
+    }
+    __syncthreads();
+    const int B = s_b[0];
+    if (B <= 0) {
+        if (write_plan && a.plan != nullptr && tid == 0) {
+            a.plan->pcie_counts[0] = 0;
+            a.plan->pcie_counts[1] = 0;
+            a.plan->pcie_start[0] = 0;
+        }
+        __syncthreads();
+        return;
+    }
+    if (tid < n && s_mcnt[tid] > 0u) {
+        const int my_score = ((int) s_mcnt[tid] << 10) | (kDmCap - 1 - tid);
+        int higher = 0;
+        for (int j = 0; j < n; ++j) {
+            if (s_mcnt[j] > 0u) {
+                const int sc = ((int) s_mcnt[j] << 10) | (kDmCap - 1 - j);
+                if (sc > my_score) ++higher;
+            }
+        }
+        if (higher < B) s_pick[tid] = 1u;
+    }
+    __syncthreads();
+    const bool picked = miss && s_pick[first] != 0u;
+    if (picked) kind[tid] = 1;
+    if (!write_plan || a.plan == nullptr) {
+        __syncthreads();
+        return;
+    }
+    if (picked && first == tid) {
+        int gi = 0, gs = 0;
+        for (int j = 0; j < tid; ++j) {
+            if (s_pick[j]) {
+                ++gi;
+                gs += (int) s_mcnt[j];
+            }
+        }
+        s_tmp[tid] = gs;
+        a.plan->pcie_start[gi] = gs;
+        a.plan->pcie_ptr[gi] = a.htab[ids[tid]];
+    }
+    if (tid == 0) {
+        int ng = 0, ne = 0;
+        for (int j = 0; j < n; ++j) {
+            if (s_pick[j]) {
+                ++ng;
+                ne += (int) s_mcnt[j];
+            }
+        }
+        a.plan->pcie_start[ng] = ne;
+        a.plan->pcie_counts[0] = ng;
+        a.plan->pcie_counts[1] = ne;
+    }
+    __syncthreads();
+    if (picked) {
+        const int pos = s_tmp[first] + rank;
+        a.plan->pcie_dst[pos] = tid;
+        a.plan->pcie_tok[pos] = tid / a.k;
+    }
+    __syncthreads();
+}
+
 // The further peers' ring headers: each holds its own entries as kind 2 and every other GPU's as 0.
 __device__ void dm_xring_headers(const DmRouteArgs& a, const int32_t* ids, const int32_t* kind, int n, int tid,
                                  const int32_t* nx, int n_vram, int n_cpu) {

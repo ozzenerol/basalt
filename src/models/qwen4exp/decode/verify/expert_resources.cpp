@@ -168,6 +168,23 @@ bool Verifier::dm_init(std::string& err) {
         ok = cudaMalloc((void**) &d->ptab0, (size_t) LE * 8) == cudaSuccess &&
              cudaMemset(d->ptab0, 0, (size_t) LE * 8) == cudaSuccess &&
              basalt::kernels::dec_moe_table_load(cs_);   // dm_sync's table puts on the window's stream
+    const bool dm_pcie_ok = dm_pcie_num_ > 0 && warm_src_ != nullptr && warm_src_->pcie_layer(0) &&
+                            !float_rows && !peer_only_tail_ &&
+                            !std::any_of(lay.fmt.begin(), lay.fmt.end(), [&](const basalt::kernels::cpu::NativeFmt& f) {
+                                const int64_t idx = &f - lay.fmt.data();
+                                return lay.has_per_expert(idx) || f.bytes == 0 || (f.bytes % 16) != 0;
+                            });
+    if (ok && dm_pcie_ok) {
+        if (cudaMalloc((void**) &d->htab, (size_t) LE * 8) == cudaSuccess &&
+            cudaMemset(d->htab, 0, (size_t) LE * 8) == cudaSuccess) {
+            d->shadow_htab.assign((size_t) LE, ~0ull);
+            d->pcie_num = dm_pcie_num_;
+            d->pcie_cap = (int) kStagingBlobs;
+        } else {
+            cudaGetLastError();
+            if (d->htab) { cudaFree(d->htab); d->htab = nullptr; }
+        }
+    }
     if (ok && diagnostics().wait_stats)
         ok = cudaMalloc((void**) &d->wstat, kDmStatWords * 8) == cudaSuccess &&
              cudaMemset(d->wstat, 0, kDmStatWords * 8) == cudaSuccess;
@@ -303,6 +320,9 @@ bool Verifier::dm_init(std::string& err) {
     }
     basalt::log::info("basalt verify", "the MoE tail planned on the device%s%s", served.c_str(),
                  all_resident_ ? ", for the windows with experts out of VRAM" : "");
+    if (d->htab != nullptr && d->pcie_num > 0)
+        basalt::log::info("basalt verify", "device-planned MoE PCIe miss share: %d/256 (up to %d blobs/layer)",
+                          d->pcie_num, d->pcie_cap);
     if (d->warm != nullptr)
         basalt::log::info("basalt verify", "the CPU pool warms its likeliest next-layer expert between doorbells");
     return true;
@@ -336,7 +356,7 @@ void Verifier::dm_free() {
     }
     for (void* p : {(void*) d->res0, (void*) d->res1, (void*) d->plan, (void*) d->ctr, (void*) d->slot_off,
                     d->xq_pub, (void*) d->wstat,
-                    (void*) d->ptab0, (void*) d->pub, (void*) d->cseen, (void*) d->landed,
+                    (void*) d->ptab0, (void*) d->htab, (void*) d->pub, (void*) d->cseen, (void*) d->landed,
                     (void*) d->route_counts})
         if (p) cudaFree(p);
     if (d->pin) cudaFreeHost(d->pin);

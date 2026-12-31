@@ -82,6 +82,8 @@ public:
     /// Before init, enable CPU expert prefetch for the device-planned tail. Between doorbells, parked workers use
     /// the current FFN input to predict which experts the next layer will need.
     void set_cpu_warm(basalt::kernels::cpu::ExpertPool* pool, ExpertSource* src) { warm_pool_ = pool; warm_src_ = src; }
+    /// Before init, set the PCIe miss share (out of 256, 0 = off) for the device-planned MoE tail.
+    void set_dm_pcie(int pcie_num) { dm_pcie_num_ = pcie_num < 0 ? 0 : pcie_num > 256 ? 256 : pcie_num; }
     /// Stops the warm-up batch if one is live.
     void stop_cpu_warm() { if (warm_pool_ != nullptr) warm_pool_->idle_stop(); }
     /// Opt-in routing changes, each of which changes the output; before init, and only with the device-planned MoE
@@ -414,6 +416,7 @@ private:
     std::vector<PeerExperts*> xpeers_;
     basalt::kernels::cpu::ExpertPool* warm_pool_ = nullptr;
     ExpertSource* warm_src_ = nullptr;
+    int dm_pcie_num_ = 0;    // PCIe miss share (out of 256) for the device-planned MoE tail (0 = off)
     DecMoe* dm_ = nullptr;   // the device-planned MoE tail (null: off)
     int dm_rows_ = 0;        // the rows of a window it holds
     /// The rows a window holds when `init` is asked for `max_t`: at most as many as fit their entries in the device plan.

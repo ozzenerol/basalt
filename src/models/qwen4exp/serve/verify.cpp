@@ -210,6 +210,7 @@ int Engine::init_verify() {
     for (const auto& xpe : xpeers)
         if (xpe->valid()) ver.add_peer(xpe.get());
     ver.set_cpu_warm(drive.d.pool, drive.d.src);
+    ver.set_dm_pcie(pcie_num_of(o.pcie_frac));
     // Borrow rows already provisioned for batch decode. Keep the MTP buffers and ordinary windows at --spec.
     using basalt::program::GpuMode;
     if (o.serve && o.batch > 1 && mtp_on && !dm_on && !df_on && o.suffix_draft > 0 &&

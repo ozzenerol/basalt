@@ -148,10 +148,11 @@ inline void rows_dot(const block_nvfp4* const* w, int nb, const TokBuf* tb, floa
     __m256 acc1[R][NT], acc2[R][NT];
     for (int k = 0; k < R; ++k)
         for (int t = 0; t < NT; ++t) acc1[k][t] = acc2[k][t] = _mm256_setzero_ps();
+    const int pdist = nb >= 16 ? 8 : 4;
     for (int ib = 0; ib < nb; ++ib) {
         Blk b[R];
         for (int k = 0; k < R; ++k) {
-            if (ib + 4 < nb) _mm_prefetch((const char*) (w[k] + ib + 4), _MM_HINT_T0);
+            if (ib + pdist < nb) _mm_prefetch((const char*) (w[k] + ib + pdist), _MM_HINT_NTA);
             b[k] = decode(w[k] + ib);
         }
         const size_t base = (size_t) ib * NT;

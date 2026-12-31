@@ -123,6 +123,20 @@ bool Verifier::WindowRecorder::post(int64_t l) {
                 adapt_experts(l, 0, L, P->start, P->counts, P->dst, v_.hit_scratch_, parts_out);
             }
         }
+        if (v_.dm_->htab != nullptr && v_.dm_->pcie_num > 0 && v_.staging_ != nullptr) {
+            const int64_t per = kStagingBlobs;
+            uint8_t* stage = v_.staging_;
+            fetch_blobs(P->pcie_ptr, P->pcie_counts, stage, (int64_t) lay.blob_bytes(l), (int) per, cs);
+            rebase_ptrs(P->pcie_ptr, P->pcie_counts, stage, (int64_t) lay.blob_bytes(l), cs);
+            if (tty != 0) {
+                PdlScope ps(pdl, true);
+                tiles(P->pcie_ptr, P->pcie_start, P->pcie_counts, P->pcie_dst, P->pcie_tok, parts_out);
+            } else {
+                native_expert_grouped(L, P->pcie_ptr, P->pcie_start, P->pcie_counts, P->pcie_dst, P->pcie_tok,
+                                      cap, cap, gx, v_.hit_scratch_, parts_out, cs, kPcieGroupRowsHost);
+                adapt_experts(l, 0, L, P->pcie_start, P->pcie_counts, P->pcie_dst, v_.hit_scratch_, parts_out);
+            }
+        }
         stamp(l, 19);
     } else if (v_.ar_on()) {
         if (tty != 0) {

@@ -86,6 +86,7 @@ int decode(Context& context) {
         vh.slot_off = xcache.slot_offsets();   // the device plan's pointers
         vh.n_slots = xcache.slots();
         ver.set_cpu_warm(drive.d.pool, drive.d.src);
+        ver.set_dm_pcie(std::max(0, std::min(256, (int) (o.pcie_frac * 256.0 + 0.5))));
         ver.set_route_tail_skip(o.route.tail_skip);
         ver.set_route_prior(o.route.prior);
         if (!ver.init(wt, g, ss, vh, native_head.loaded() ? &native_head : nullptr, o.spec, err)) {
