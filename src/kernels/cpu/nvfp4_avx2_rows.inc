@@ -11,6 +11,8 @@
 // and row the arithmetic is the ggml dot's: the same int32 sums per sub-block, the same fp32 products d_y * scale, the
 // same two accumulators and the same final reduction, so results are bitwise equal.
 
+#include "basalt/platform/compiler.hpp"
+
 namespace basalt::kernels::cpu {
 namespace {
 
@@ -149,6 +151,26 @@ inline void rows_dot(const block_nvfp4* const* w, int nb, const TokBuf* tb, floa
     for (int k = 0; k < R; ++k)
         for (int t = 0; t < NT; ++t) acc1[k][t] = acc2[k][t] = _mm256_setzero_ps();
     const int pdist = nb >= 16 ? 8 : 4;
+#if BASALT_NVFP4_VNNI_INT8 && defined(BASALT_AVOID_DECODED_ROW_ARRAY)
+    // With no reuse across tokens, consume each row immediately instead of staging both decoded blocks.
+    if constexpr (R == 2 && NT == 1) {
+        for (int ib = 0; ib < nb; ++ib) {
+            const TokBlk& tk = tb->blk[ib];
+            const __m256i ya = tk.ya, yb = tk.yb;
+            const __m256 d = tb->d[ib];
+            const auto row = [&](int k) {
+                if (ib + pdist < nb) _mm_prefetch((const char*) (w[k] + ib + pdist), _MM_HINT_NTA);
+                const Blk b = decode(w[k] + ib);
+                const __m256i pa = _mm256_dpbssd_epi32(_mm256_setzero_si256(), b.wa, ya);
+                const __m256i pb = _mm256_dpbssd_epi32(_mm256_setzero_si256(), b.wb, yb);
+                acc1[k][0] = _mm256_fmadd_ps(_mm256_mul_ps(d, b.sa), _mm256_cvtepi32_ps(pa), acc1[k][0]);
+                acc2[k][0] = _mm256_fmadd_ps(_mm256_mul_ps(d, b.sb), _mm256_cvtepi32_ps(pb), acc2[k][0]);
+            };
+            row(0);
+            row(1);
+        }
+    } else
+#endif
     for (int ib = 0; ib < nb; ++ib) {
         Blk b[R];
         for (int k = 0; k < R; ++k) {
