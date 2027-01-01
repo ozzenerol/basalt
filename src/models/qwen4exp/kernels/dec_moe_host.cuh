@@ -44,7 +44,8 @@ bool dec_moe_glue_ok(const NativeExpertLayout& L) {
            native_expert_phase() == 0;
 }
 
-void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a_in, void* scratch, float* out, int cap, void* stream) {
+void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a_in, void* scratch, float* out, int cap, void* stream,
+                  void (*after_gu)(void*), void* after_gu_ctx) {
     const DmGlueArgs& a = a_in;
     if (a.n_tok * a.k > kDmCap || cap < 1 || cap > kDmCap || a.n_tok > kDmGlueTokens || a.n_expert > kDmGlueExperts ||
         (a.ring_on && a.ring.pub_ctr != nullptr && 2 * a.n_expert > kDmGlueExperts)) {
@@ -86,6 +87,7 @@ void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a_in, void* scr
         default: basalt::log::error("basalt", "dec_moe_glue: gate/up %d", L.gu_type); std::exit(1);
     }
     check("dec_moe_glue/gu");
+    if (after_gu != nullptr) after_gu(after_gu_ctx);
     const DmPlan* P = a.plan;
     native_expert_act_down(L, P->ptr, P->start, P->counts, P->dst, cap, gate, up, hq, out, stream);
 }

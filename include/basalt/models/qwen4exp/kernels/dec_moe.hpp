@@ -130,7 +130,8 @@ struct DmGlueArgs {
 /// Whether dec_moe_glue covers L (the DEC_GU2=2 chain's formats and settings).
 bool dec_moe_glue_ok(const NativeExpertLayout& L);
 /// `scratch` / `out` / `cap` as native_expert_grouped's (entries cap, rows into out at the entry's index).
-void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a, void* scratch, float* out, int cap, void* stream);
+void dec_moe_glue(const NativeExpertLayout& L, const DmGlueArgs& a, void* scratch, float* out, int cap, void* stream,
+                  void (*after_gu)(void*) = nullptr, void* after_gu_ctx = nullptr);
 
 /// The peer's key heads of one GDN layer (gdn_head_split.hpp's packed layout): qkv and z rows and the out
 /// projection's columns in native formats (Q4_K, Q5_K, Q6_K, IQ4_XS), and the recurrence's arguments on the slice

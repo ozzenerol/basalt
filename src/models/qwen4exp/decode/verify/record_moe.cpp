@@ -97,6 +97,8 @@ bool Verifier::WindowRecorder::post(int64_t l) {
         // layer's activation kind (as native_expert_act_rows)
         const void* gx = f.gu_act == basalt::kernels::cpu::kNativeActF32 ? (const void*) v_.mixed_ : (const void*) v_.nat_xq_;
         DmPlan* P = v_.dm_->plan;
+        const bool dm_pcie_active = v_.dm_->htab != nullptr && v_.dm_->pcie_num > 0 && v_.staging_ != nullptr;
+        bool pcie_overlapped = false;
         if (tty != 0) {   // MXFP8/NVFP4: CUDA0's groups (P->counts[0]) on the tiles, from the layer input's float rows
             v_.landed_glue_ = false;
             PdlScope ps(pdl, !dm_fused);   // fused router triggers PDL directly; plain route finishes before the first tile launch
@@ -112,7 +114,31 @@ bool Verifier::WindowRecorder::post(int64_t l) {
                 ga.landed_need = v_.dm_->landed + v_.dm_->rings;
                 ga.landed_stop = v_.dm_->m_w + 60;
             }
-            dec_moe_glue(L, ga, v_.hit_scratch_, parts_out, (int) cap, cs);
+            struct PcieOverlapCtx {
+                DmPlan* plan;
+                uint8_t* stage;
+                int64_t blob_bytes;
+                int per;
+                cudaStream_t cs;
+                cudaStream_t pcie_s;
+                cudaEvent_t ev_fork;
+                cudaEvent_t ev_join;
+            };
+            const bool can_overlap = dm_pcie_active && !v_.prof_on_ && v_.lz_s_ != nullptr &&
+                                     v_.lz_fork_ != nullptr && v_.lz_join_ != nullptr;
+            PcieOverlapCtx octx{P, v_.staging_, (int64_t) lay.blob_bytes(l), (int) kStagingBlobs,
+                                cs, v_.lz_s_, v_.lz_fork_, v_.lz_join_};
+            auto fork_pcie = [](void* raw) {
+                const auto* c = static_cast<const PcieOverlapCtx*>(raw);
+                cudaEventRecord(c->ev_fork, c->cs);
+                cudaStreamWaitEvent(c->pcie_s, c->ev_fork, 0);
+                fetch_blobs(c->plan->pcie_ptr, c->plan->pcie_counts, c->stage, c->blob_bytes, c->per, c->pcie_s, 16);
+                rebase_ptrs(c->plan->pcie_ptr, c->plan->pcie_counts, c->stage, c->blob_bytes, c->pcie_s);
+                cudaEventRecord(c->ev_join, c->pcie_s);
+            };
+            dec_moe_glue(L, ga, v_.hit_scratch_, parts_out, (int) cap, cs,
+                         can_overlap ? +fork_pcie : nullptr, can_overlap ? &octx : nullptr);
+            pcie_overlapped = can_overlap;
             adapt_experts(l, 0, L, P->start, P->counts, P->dst, v_.hit_scratch_, parts_out);
         } else {
             v_.landed_glue_ = false;
@@ -130,11 +156,15 @@ bool Verifier::WindowRecorder::post(int64_t l) {
                 adapt_experts(l, 0, L, P->start, P->counts, P->dst, v_.hit_scratch_, parts_out, P->ptr);
             }
         }
-        if (v_.dm_->htab != nullptr && v_.dm_->pcie_num > 0 && v_.staging_ != nullptr) {
-            const int64_t per = kStagingBlobs;
-            uint8_t* stage = v_.staging_;
-            fetch_blobs(P->pcie_ptr, P->pcie_counts, stage, (int64_t) lay.blob_bytes(l), (int) per, cs);
-            rebase_ptrs(P->pcie_ptr, P->pcie_counts, stage, (int64_t) lay.blob_bytes(l), cs);
+        if (dm_pcie_active) {
+            if (pcie_overlapped) {
+                cudaStreamWaitEvent(cs, v_.lz_join_, 0);
+            } else {
+                const int64_t per = kStagingBlobs;
+                uint8_t* stage = v_.staging_;
+                fetch_blobs(P->pcie_ptr, P->pcie_counts, stage, (int64_t) lay.blob_bytes(l), (int) per, cs);
+                rebase_ptrs(P->pcie_ptr, P->pcie_counts, stage, (int64_t) lay.blob_bytes(l), cs);
+            }
             if (tty != 0) {
                 PdlScope ps(pdl, true);
                 tiles(P->pcie_ptr, P->pcie_start, P->pcie_counts, P->pcie_dst, P->pcie_tok, parts_out);
